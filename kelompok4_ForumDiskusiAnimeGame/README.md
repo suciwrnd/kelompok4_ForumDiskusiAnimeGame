@@ -63,6 +63,7 @@ Relevance feedback (Rocchio): `lucene/lucene_engine.py` menyediakan `term_vector
 crawler/          notebook crawling, pengecekan duplikat, pembersihan
 preprocessing/    preprocessing.py, notebook preprocessing dan query expansion
 lucene/           lucene_engine.py, notebook indexing, ranking_semua_query.json
+evaluation/       evaluasi.py, 07_evaluasi.ipynb, dan keluaran metrik di folder hasil
 interface/        antarmuka pencarian (server.py, index.html, script.js, style.css)
 data/raw/         korpus mentah
 data/processed/   korpus bersih dan korpus hasil preprocessing
@@ -203,6 +204,17 @@ Contoh query expansion:
 Sepuluh query uji dinilai manual (0 atau 1) oleh anggota berdasarkan isi dokumen. Dokumen yang dinilai adalah gabungan top-10 dari M1, M2, dan B1, diacak tanpa menampilkan skor, sehingga penilaian sama untuk semua konfigurasi. Berkas penilaian ada di folder `data/`, dan ranking tiap konfigurasi untuk sepuluh query ada di `lucene/ranking_semua_query.json`.
 
 Hasil Precision@10, Recall, F1, dan MAP:
+
+| Kode | Konfigurasi | P@10 | Recall | F1 | MAP |
+|:---|:---|---:|---:|---:|---:|
+| M1 | M1: BM25 + custom preprocessing | 0.4286 | 0.5400 | 0.4556 | 0.4671 |
+| M2 | M2: TF-IDF + custom preprocessing | 0.3714 | 0.4565 | 0.3911 | 0.3449 |
+| B1 | B1: BM25 + StandardAnalyzer (baseline) | 0.4143 | 0.5160 | 0.4407 | 0.4089 |
+
+Ringkasan hasil:
+- **M1 (BM25 + custom preprocessing)** memperoleh nilai tertinggi di seluruh metrik (MAP `0.4671`), unggul **+14,25%** pada MAP dibandingkan baseline **B1** (`0.4089`) dan **+35,43%** dibandingkan pembobotan TF-IDF **M2** (`0.3449`).
+- Tiga query uji (**Q8**, **Q9**, dan **Q10**) memiliki 0 dokumen relevan pada pool (*out-of-corpus queries*) sehingga otomatis dikecualikan dari perhitungan rata-rata.
+- Keluaran lengkap per query dan tabel perbandingan tersimpan di `evaluation/hasil/metrik_per_query.csv` dan `evaluation/hasil/tabel_perbandingan.csv`.
 
 
 ## Catatan
