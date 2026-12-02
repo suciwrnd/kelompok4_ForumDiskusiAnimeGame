@@ -6,6 +6,7 @@ import urllib.parse
 import sys
 import re
 import traceback
+import lucene
 
 
 # ==========================================
@@ -38,8 +39,24 @@ from lucene_engine import (
 
 
 # ==========================================
+# JVM THREAD
+# ==========================================
+
+def hubungkan_thread_jvm():
+    """Menghubungkan thread Python ke JVM Lucene."""
+
+    vm_env = lucene.getVMEnv()
+
+    if vm_env is None:
+        raise RuntimeError(
+            "JVM belum diinisialisasi. Periksa lucene_engine.py."
+        )
+
+    vm_env.attachCurrentThread()
+
+
+# ==========================================
 # QUERY EXPANSION
-# Diadaptasi dari notebook 05_query_expansion
 # ==========================================
 
 SYNONYM_GROUPS = [
@@ -234,10 +251,7 @@ def cari_dokumen(
 
     query_diproses = None
 
-    # --------------------------------------
     # QUERY EXPANSION
-    # --------------------------------------
-
     if expansion:
 
         if model in ("M1", "M2"):
@@ -246,20 +260,14 @@ def cari_dokumen(
         elif model == "B1":
             query_diproses = expand_query(query)
 
-    # --------------------------------------
     # PENCARIAN LUCENE
-    # --------------------------------------
-
     hasil = idx.cari(
         query,
         k=len(DOKUMEN),
         query_diproses=query_diproses
     )
 
-    # --------------------------------------
     # FILTER SUMBER
-    # --------------------------------------
-
     if sumber and str(sumber).strip().lower() not in ("all", "semua"):
 
         sumber_filter = str(sumber).strip().casefold()
@@ -270,23 +278,15 @@ def cari_dokumen(
             == sumber_filter
         ]
 
-    # Jumlah hasil sebelum diterapkan limit
     total_hasil = len(hasil)
 
-    # --------------------------------------
     # LIMIT HASIL
-    # --------------------------------------
-
     hasil = hasil[:limit]
 
-    # --------------------------------------
-    # MENAMBAHKAN CUPLIKAN
-    # --------------------------------------
-
+    # CUPLIKAN DOKUMEN
     for rank, item in enumerate(hasil, start=1):
 
         doc_id = item.get("doc_id")
-
         cuplikan = ""
 
         if isinstance(doc_id, int) and 0 <= doc_id < len(DOKUMEN):
@@ -307,16 +307,9 @@ def cari_dokumen(
                 str(isi)
             ).strip()[:350]
 
-        # Mempertahankan nama properti Lucene
         item["rank"] = rank
         item["cuplikan"] = cuplikan
-
-        # Menyesuaikan nama properti dengan script.js
         item["snippet"] = cuplikan
-
-    # --------------------------------------
-    # RESPONSE
-    # --------------------------------------
 
     query_expanded = (
         expand_query(query)
@@ -330,11 +323,7 @@ def cari_dokumen(
         "query_diproses": query_diproses,
         "model": model,
         "total": total_hasil,
-
-        # Format hasil asli
         "hasil": hasil,
-
-        # Format yang dibaca oleh script.js
         "results": hasil
     }
 
@@ -367,104 +356,97 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    # --------------------------------------
     # GET
-    # --------------------------------------
-
     def do_GET(self):
 
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+        try:
+            hubungkan_thread_jvm()
 
-        # API CORPUS
-        if path == "/api/corpus":
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+
+            # API CORPUS
+            if path == "/api/corpus":
+                self.kirim_json(DOKUMEN)
+                return
+
+            # API STATUS
+            if path == "/api/status":
+
+                self.kirim_json({
+                    **STATUS,
+                    "jumlah_dokumen": len(DOKUMEN),
+                    "model": list(INDEKS.keys()),
+
+                    "statistik": {
+                        kode: idx.statistik()
+                        for kode, idx in INDEKS.items()
+                    } if STATUS["ready"] else {}
+                })
+
+                return
+
+            # STATIC FILE
+            if path in ("/", "/index.html"):
+                path = "/index.html"
+
+            target = (
+                HERE / path.lstrip("/")
+            ).resolve()
+
+            if HERE not in target.parents and target != HERE:
+                self.send_error(403)
+                return
+
+            if not target.is_file():
+                self.send_error(404)
+                return
+
+            data = target.read_bytes()
+
+            content_type = {
+                ".html": "text/html; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".js": "application/javascript; charset=utf-8"
+            }.get(
+                target.suffix.lower(),
+                "application/octet-stream"
+            )
+
+            self.send_response(200)
+
+            self.send_header(
+                "Content-Type",
+                content_type
+            )
+
+            self.send_header(
+                "Content-Length",
+                str(len(data))
+            )
+
+            self.end_headers()
+            self.wfile.write(data)
+
+        except Exception as e:
+            traceback.print_exc()
 
             try:
-                self.kirim_json(DOKUMEN)
+                self.kirim_json({"error": str(e)}, 500)
+            except Exception:
+                pass
 
-            except Exception as e:
-                self.kirim_json(
-                    {"error": str(e)},
-                    500
-                )
-
-            return
-
-        # API STATUS
-        if path == "/api/status":
-
-            self.kirim_json({
-                **STATUS,
-                "jumlah_dokumen": len(DOKUMEN),
-                "model": list(INDEKS.keys()),
-
-                "statistik": {
-                    kode: idx.statistik()
-                    for kode, idx in INDEKS.items()
-                } if STATUS["ready"] else {}
-            })
-
-            return
-
-        # ----------------------------------
-        # STATIC FILE
-        # ----------------------------------
-
-        if path in ("/", "/index.html"):
-            path = "/index.html"
-
-        target = (
-            HERE / path.lstrip("/")
-        ).resolve()
-
-        # Mencegah akses file di luar interface
-        if HERE not in target.parents and target != HERE:
-            self.send_error(403)
-            return
-
-        if not target.is_file():
-            self.send_error(404)
-            return
-
-        data = target.read_bytes()
-
-        content_type = {
-            ".html": "text/html; charset=utf-8",
-            ".css": "text/css; charset=utf-8",
-            ".js": "application/javascript; charset=utf-8"
-        }.get(
-            target.suffix.lower(),
-            "application/octet-stream"
-        )
-
-        self.send_response(200)
-
-        self.send_header(
-            "Content-Type",
-            content_type
-        )
-
-        self.send_header(
-            "Content-Length",
-            str(len(data))
-        )
-
-        self.end_headers()
-        self.wfile.write(data)
-
-    # --------------------------------------
     # POST SEARCH
-    # --------------------------------------
-
     def do_POST(self):
 
-        parsed = urllib.parse.urlparse(self.path)
-
-        if parsed.path != "/api/search":
-            self.send_error(404)
-            return
-
         try:
+            hubungkan_thread_jvm()
+
+            parsed = urllib.parse.urlparse(self.path)
+
+            if parsed.path != "/api/search":
+                self.send_error(404)
+                return
 
             panjang = int(
                 self.headers.get("Content-Length", 0)
@@ -485,10 +467,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Format request tidak valid.")
 
-            # ----------------------------------
             # REQUEST PARAMETERS
-            # ----------------------------------
-
             query = data.get("query", "")
             model = data.get("model", "M1")
 
@@ -506,10 +485,7 @@ class Handler(BaseHTTPRequestHandler):
                 data.get("sumber")
             )
 
-            # ----------------------------------
             # VALIDATION
-            # ----------------------------------
-
             if not isinstance(query, str):
                 raise ValueError("Query harus berupa teks.")
 
@@ -523,10 +499,7 @@ class Handler(BaseHTTPRequestHandler):
                     "Query expansion harus berupa boolean."
                 )
 
-            # ----------------------------------
             # EXECUTE SEARCH
-            # ----------------------------------
-
             hasil = cari_dokumen(
                 query=query,
                 model=model,
@@ -564,44 +537,29 @@ if __name__ == "__main__":
         print("FORUMVERSE - SEARCH ENGINE")
         print("=" * 50)
 
-        # ----------------------------------
         # CHECK CORPUS
-        # ----------------------------------
-
         if not CORPUS_PATH.exists():
 
             raise FileNotFoundError(
                 f"Korpus tidak ditemukan: {CORPUS_PATH}"
             )
 
-        # ----------------------------------
         # LOAD CORPUS
-        # ----------------------------------
-
         print("\nMemuat korpus...")
         muat_korpus()
 
-        # ----------------------------------
         # BUILD INDEX
-        # ----------------------------------
-
         print("\nMenyiapkan indeks Lucene...")
         siapkan_indeks()
 
-        # ----------------------------------
         # UPDATE STATUS
-        # ----------------------------------
-
         STATUS["ready"] = True
 
         STATUS["message"] = (
             "Semua model pencarian siap digunakan."
         )
 
-        # ----------------------------------
         # START SERVER
-        # ----------------------------------
-
         server = ThreadingHTTPServer(
             (HOST, PORT),
             Handler
