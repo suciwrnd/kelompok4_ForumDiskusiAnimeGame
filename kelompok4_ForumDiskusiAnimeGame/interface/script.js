@@ -244,8 +244,8 @@ async function performSearch() {
         : "M1";
 
     const selectedLimit = resultLimit
-        ? Number(resultLimit.value)
-        : 10;
+        ? resultLimit.value
+        : "10";
 
     const queryExpansion = expansionToggle
         ? expansionToggle.checked
