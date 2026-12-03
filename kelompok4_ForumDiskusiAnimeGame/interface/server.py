@@ -281,7 +281,8 @@ def cari_dokumen(
     total_hasil = len(hasil)
 
     # LIMIT HASIL
-    hasil = hasil[:limit]
+    if limit is not None:
+        hasil = hasil[:limit]
 
     # CUPLIKAN DOKUMEN
     for rank, item in enumerate(hasil, start=1):
@@ -471,8 +472,12 @@ class Handler(BaseHTTPRequestHandler):
             query = data.get("query", "")
             model = data.get("model", "M1")
 
-            limit = int(
-                data.get("limit", 10)
+            limit_data = data.get("limit", 10)
+
+            limit = (
+                None
+                if str(limit_data).lower() == "all"
+                else int(limit_data)
             )
 
             expansion = data.get(
@@ -489,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(query, str):
                 raise ValueError("Query harus berupa teks.")
 
-            if limit < 1 or limit > 100:
+            if limit is not None and (limit < 1 or limit > 100):
                 raise ValueError(
                     "Limit harus antara 1 sampai 100."
                 )
